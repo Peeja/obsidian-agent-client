@@ -146,6 +146,8 @@ export function MessageList({
 	 * Check if the scroll position is near the bottom.
 	 */
 	const lastScrollRef = useRef<ScrollState | null>(null);
+	// True while a pointer is held down in the list (e.g. dragging its scrollbar).
+	const draggingRef = useRef(false);
 	const setFollowing = useCallback((following: boolean) => {
 		isAtBottomRef.current = following;
 		setIsAtBottom(following);
@@ -159,7 +161,12 @@ export function MessageList({
 			height: container.scrollHeight,
 			client: container.clientHeight,
 		};
-		const following = shouldFollow(lastScrollRef.current, current);
+		const following = shouldFollow(
+			isAtBottomRef.current,
+			lastScrollRef.current,
+			current,
+			draggingRef.current,
+		);
 		lastScrollRef.current = current;
 		setFollowing(following);
 		return following;
@@ -192,8 +199,10 @@ export function MessageList({
 		if (messages.length === 0) return;
 
 		if (scrollSmoothRef.current) {
-			// User sent a message — smooth scroll regardless of isAtBottom
+			// User sent a message — smooth scroll regardless of isAtBottom, and
+			// follow the reply from here.
 			scrollSmoothRef.current = false;
+			setFollowing(true);
 			window.requestAnimationFrame(() => {
 				virtualizer.scrollToIndex(messages.length - 1, {
 					align: "end",
@@ -213,7 +222,7 @@ export function MessageList({
 				});
 			});
 		}
-	}, [messages, virtualizer]);
+	}, [messages, virtualizer, setFollowing]);
 
 	// Set up scroll event listener for isAtBottom detection
 	useEffect(() => {
@@ -228,9 +237,38 @@ export function MessageList({
 		const handleWheel = (e: WheelEvent) => {
 			if (e.deltaY < 0) setFollowing(false);
 		};
+		// So do a finger dragging the content down and the keys that scroll up.
+		let touchY: number | null = null;
+		const handleTouchStart = (e: TouchEvent) => {
+			touchY = e.touches[0]?.clientY ?? null;
+		};
+		const handleTouchMove = (e: TouchEvent) => {
+			const y = e.touches[0]?.clientY;
+			if (touchY !== null && y !== undefined && y > touchY + 2) {
+				setFollowing(false);
+			}
+		};
+		const handleKeyDown = (e: KeyboardEvent) => {
+			if (["ArrowUp", "PageUp", "Home"].includes(e.key)) {
+				setFollowing(false);
+			}
+		};
+		// Dragging the scrollbar is seen in the scroll events (checkIfAtBottom).
+		const handlePointerDown = () => {
+			draggingRef.current = true;
+		};
+		const handlePointerUp = () => {
+			draggingRef.current = false;
+		};
 
 		view.registerDomEvent(container, "scroll", handleScroll);
 		view.registerDomEvent(container, "wheel", handleWheel);
+		view.registerDomEvent(container, "touchstart", handleTouchStart);
+		view.registerDomEvent(container, "touchmove", handleTouchMove);
+		view.registerDomEvent(container, "keydown", handleKeyDown);
+		view.registerDomEvent(container, "pointerdown", handlePointerDown);
+		view.registerDomEvent(window, "pointerup", handlePointerUp);
+		view.registerDomEvent(window, "pointercancel", handlePointerUp);
 
 		// Initial check
 		checkIfAtBottom();
